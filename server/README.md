@@ -42,9 +42,18 @@ Body example:
 
 Add these to `server/.env` (see `.env.example`):
 
+- `SUPABASE_URL` (مثل `https://xxx.supabase.co`)
 - `SUPABASE_SERVICE_ROLE_KEY`
 - `ADMIN_PASSWORD`
 - `ADMIN_TOKEN_SECRET`
+
+### Deploy على Render (مهم)
+
+التطبيق يتصل بـ `https://linkup-pzxf.onrender.com`. **يجب نشر أحدث نسخة من السيرفر** وإلا ستستمر أخطاء `users_id_fkey` / 23503.
+
+1. ادفع التعديلات إلى Git واترك Render يعيد النشر، أو من لوحة Render: **Manual Deploy** → **Deploy latest commit**.
+2. تأكد أن متغيرات البيئة على Render تحتوي: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_PASSWORD`, `ADMIN_TOKEN_SECRET`.
+3. بعد النشر، جرّب إضافة موظف. من **Logs** في Render يجب أن ترى: `Auth user created with ID: ...` ثم `Final user ID to insert (from Auth): ...`. إذا ظهر `using random UUID` أو عدم ظهور `from Auth` فالسيرفر لا يزال قديماً.
 
 ### Flutter (Android)
 

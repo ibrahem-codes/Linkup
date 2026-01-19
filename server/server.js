@@ -403,6 +403,19 @@ app.get("/health", (req, res) => {
   res.json({ ok: true });
 });
 
+// ✅ Endpoint للتحقق من تحديث السيرفر
+app.get("/admin/version", (req, res) => {
+  res.json({ 
+    version: "2.0.0",
+    features: [
+      "check_existing_users_before_create",
+      "create_auth_user_first",
+      "detailed_logging"
+    ],
+    timestamp: new Date().toISOString()
+  });
+});
+
 // -----------------------------
 // Admin API
 // -----------------------------
@@ -457,7 +470,132 @@ app.post("/admin/users", async (req, res) => {
       return res.status(400).json({ error: "cvData is required" });
     }
 
-    const id = crypto.randomUUID();
+    // ✅ التحقق من وجود email أو username قبل الإنشاء
+    let existingUser = null;
+    
+    // التحقق من email
+    if (email && email.length > 0) {
+      const checkEmailRes = await supabaseAdminRest({
+        method: "GET",
+        table: "users",
+        query: `?email=eq.${encodeURIComponent(email)}&select=id,username,email`,
+      });
+      if (checkEmailRes.ok && Array.isArray(checkEmailRes.json) && checkEmailRes.json.length > 0) {
+        existingUser = checkEmailRes.json[0];
+        console.log(`⚠️ Email ${email} already exists in users table with ID: ${existingUser.id}`);
+      }
+    }
+
+    // إذا لم يكن موجود بالemail، تحقق من username
+    if (!existingUser && username && username.length > 0) {
+      const checkUsernameRes = await supabaseAdminRest({
+        method: "GET",
+        table: "users",
+        query: `?username=eq.${encodeURIComponent(username)}&select=id,username,email`,
+      });
+      if (checkUsernameRes.ok && Array.isArray(checkUsernameRes.json) && checkUsernameRes.json.length > 0) {
+        existingUser = checkUsernameRes.json[0];
+        console.log(`⚠️ Username ${username} already exists in users table with ID: ${existingUser.id}`);
+      }
+    }
+
+    // إذا كان المستخدم موجوداً، إرجاع خطأ واضح
+    if (existingUser) {
+      const conflictField = existingUser.email === email ? 'email' : 'username';
+      const conflictValue = existingUser.email === email ? email : username;
+      return res.status(409).json({ 
+        error: "user_already_exists",
+        message: `User with ${conflictField} "${conflictValue}" already exists`,
+        details: `The ${conflictField} is already registered. Use a different ${conflictField} or update the existing user.`,
+        existing_user_id: existingUser.id
+      });
+    }
+
+    let id;
+    
+    // إذا كان هناك email، أنشئ مستخدم في Auth أولاً
+    if (email && email.length > 0) {
+      try {
+        // إنشاء مستخدم في Supabase Auth باستخدام Management API
+        const serviceKey = getServiceRoleKey();
+        const supabaseUrl = process.env.SUPABASE_URL;
+        const authUrl = `${supabaseUrl}/auth/v1/admin/users`;
+        
+        // كلمة مرور عشوائية مؤقتة
+        const tempPassword = `temp_${crypto.randomBytes(8).toString("hex")}`;
+        
+        console.log(`📧 Creating Auth user for email: ${email}`);
+        
+        const authResponse = await fetch(authUrl, {
+          method: "POST",
+          headers: {
+            "apikey": serviceKey,
+            "Authorization": `Bearer ${serviceKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            email: email,
+            password: tempPassword,
+            email_confirm: true, // تأكيد البريد تلقائياً
+            user_metadata: {
+              username: username || null,
+              user_type: userType,
+            },
+          }),
+        });
+
+        const authResponseText = await authResponse.text();
+        console.log(`📡 Auth API response status: ${authResponse.status}`);
+        console.log(`📡 Auth API response body: ${authResponseText}`);
+
+        if (!authResponse.ok) {
+          // البريد مسجل في Auth: لا نستخدم UUID عشوائي (يخالف users_id_fkey → auth.users)
+          if (authResponse.status === 422 || authResponse.status === 409) {
+            console.log(`⚠️ Email already exists in Auth: ${email}`);
+            return res.status(409).json({
+              error: "auth_email_already_exists",
+              message: "This email is already registered in the authentication system. Use a different email.",
+              details: authResponseText,
+            });
+          }
+          return res.status(authResponse.status).json({
+            error: "auth error",
+            details: authResponseText,
+          });
+        } else {
+          let authData;
+          try {
+            authData = JSON.parse(authResponseText);
+          } catch {
+            authData = null;
+          }
+          // دعم أشكال الاستجابة: { id }, { user: { id } }, { data: { user: { id } } }
+          id = authData?.id || authData?.user?.id || authData?.data?.user?.id || authData?.data?.id;
+          if (!id || typeof id !== 'string') {
+            console.error(`❌ Auth: no ID in response. Raw (300): ${String(authResponseText).slice(0, 300)}`);
+            return res.status(500).json({ error: "Auth user created but no ID returned", details: authResponseText });
+          }
+          console.log(`✅ Auth user created with ID: ${id} (waiting 500ms before insert)`);
+          // انتظار قصير لضمان ظهور المستخدم في auth.users قبل INSERT في public.users
+          await new Promise((r) => setTimeout(r, 500));
+        }
+      } catch (authErr) {
+        console.error(`❌ Error creating Auth user: ${authErr}`);
+        return res.status(500).json({
+          error: "auth_create_failed",
+          message: "Failed to create authentication account. Please try again.",
+          details: String(authErr),
+        });
+      }
+    } else {
+      return res.status(400).json({
+        error: "email_required",
+        message: "Email is required to create an employee. public.users.id must reference auth.users.",
+      });
+    }
+
+    console.log(`📝 Final user ID to insert (from Auth): ${id}`);
+
     const body = {
       id,
       email: email || null,
