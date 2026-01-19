@@ -789,7 +789,7 @@ app.post("/chat", async (req, res) => {
     if (!token) {
       return res.status(401).json({
         error: "unauthorized",
-        details: "Login required to use the chatbot.",
+        details: "Login required to use AI.",
       });
     }
     const { userId } = await getMyProfile(token);
@@ -804,7 +804,7 @@ app.post("/chat", async (req, res) => {
     if (!isPaid) {
       return res.status(402).json({
         error: "payment_required",
-        details: "Payment required to use the chatbot.",
+        details: "Payment required to use AI.",
       });
     }
 
