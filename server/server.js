@@ -616,11 +616,12 @@ app.post("/admin/users", async (req, res) => {
       updated_at: new Date().toISOString(),
     };
 
+    // UPSERT: إذا trigger يدرج في public.users عند إنشاء Auth، نحدّث الصف بدل 23505
     const r = await supabaseAdminRest({
       method: "POST",
       table: "users",
       body,
-      prefer: "return=representation",
+      prefer: "return=representation, resolution=merge-duplicates",
     });
     if (!r.ok) {
       return res.status(r.status).json({ error: "supabase error", details: r.text });
